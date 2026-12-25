@@ -1,12 +1,27 @@
 """Genere results/rapport.pdf. Lancer après : python main.py all et python -m benchmarks.bench"""
 import json
+import os
+import sys
 
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Table, TableStyle
 
-AUTEURS = "[Noms des membres]"
-GITHUB = "[URL du dépôt GitHub]"
+AUTEURS = "Othmane KNOUNI et Mouad CHOKRI"
+GITHUB = "https://github.com/knouni-othmane/smart-city-fiber-planner"
+
+# Toujours travailler dans le dossier qui contient ce script
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+
+# Vérifier les fichiers nécessaires avant de commencer
+NECESSAIRES = ["benchmarks.json", "summary.json", "graph_creux.png",
+               "graph_dense.png", "traffic.png", "dp.png"]
+manquants = [n for n in NECESSAIRES if not os.path.isfile(os.path.join("results", n))]
+if manquants:
+    print("Fichiers manquants dans le dossier results :", ", ".join(manquants))
+    print("Lancez d'abord : python main.py all")
+    print("Puis          : python -m benchmarks.bench")
+    sys.exit(1)
 
 with open("results/benchmarks.json") as f:
     b = json.load(f)
@@ -52,23 +67,28 @@ table([["Algorithme", "Temps", "Espace"],
        ["DP répéteurs (tri + transitions)", "O(n log n + n R)", "O(n)"],
        ["Merge Sort", "O(M log M)", "O(M)"],
        ["Quickselect", "O(M) moyen, O(M^2) pire", "O(M)"]])
-p("R = nombre maximal de candidats situés dans une fenêtre de longueur Dmax.")
+p("V = jonctions, E = conduits, N = taille du fichier, k = nombre de symboles, n = sites de "
+  "répéteurs, M = liens de trafic. R = nombre maximal de sites à moins de Dmax en arrière.")
 
 h("2. Résultats sur les données de test (synthétiques)")
 g, hf, r = s["graph"], s["huffman"], s["repeaters"]
-p(f"MST : {g['total_trenching_cost_usd']:.0f} $. Ponts du graphe complet : "
-  f"{len(g['city_bridges'])}. Ponts restants après ajout des secours : {len(g['redundant_bridges'])} "
-  f"(coût du réseau redondant : {g['redundant_cost_usd']:.0f} $). Ces ponts restants n'ont aucun "
-  "chemin alternatif : un nouveau conduit est nécessaire.")
-p(f"Huffman : {hf['compression_ratio_percent']:.2f} % de gain (en-tête inclus), "
-  f"{hf['avg_bits_per_symbol']:.4f} bits/symbole pour une entropie H = {hf['entropy_bits']:.4f}. "
-  "On vérifie H &lt;= L &lt; H + 1. Décodage sans perte confirmé.")
+p(f"<b>Réseau.</b> L'arbre couvrant minimal (MST) relie toutes les jonctions pour "
+  f"{g['total_trenching_cost_usd']:.0f} $. Le graphe complet contient {len(g['city_bridges'])} "
+  "pont(s). Un pont est un câble dont la coupure sépare le réseau en deux.")
+p(f"<b>Secours.</b> Après l'ajout des câbles de secours, il reste {len(g['redundant_bridges'])} "
+  f"pont(s), pour un réseau redondant de {g['redundant_cost_usd']:.0f} $. Aucun autre chemin "
+  "n'existe pour ces ponts : il faudrait creuser un nouveau conduit.")
+p(f"<b>Huffman.</b> Les symboles fréquents reçoivent les codes les plus courts. Le gain est de "
+  f"{hf['compression_ratio_percent']:.2f} % (en-tête compris). La longueur moyenne est "
+  f"L = {hf['avg_bits_per_symbol']:.4f} bits/symbole et l'entropie H = {hf['entropy_bits']:.4f} : "
+  "on a bien H &lt;= L &lt; H + 1. Le fichier décodé est identique à l'original.")
 if r["feasible"]:
-    p(f"Repeteurs (L = 500 km, Dmax = 80 km) : {r['cost_usd']:.0f} $, positions (km) : "
-      + ", ".join(str(x["km"]) for x in r["repeaters"]) + ".")
-p("Recurrence : dp[0] = 0 ; dp[i] = c_i + min dp[j] avec j &lt; i et x_i - x_j &lt;= Dmax. "
-  "Chaque solution optimale qui finit en i prolonge une solution optimale qui finit au "
-  "predecesseur j (sous-structure optimale).")
+    p(f"<b>Répéteurs</b> (L = 500 km, Dmax = 80 km). Coût minimal : {r['cost_usd']:.0f} $. "
+      "Positions (km) : " + ", ".join(str(x["km"]) for x in r["repeaters"]) + ".")
+p("Récurrence : dp[0] = 0 et dp[i] = c_i + min dp[j], avec j &lt; i et x_i - x_j &lt;= Dmax. "
+  "dp[i] est le coût minimal si l'on place un répéteur au site i. On choisit le meilleur "
+  "répéteur précédent j, encore à portée. La meilleure solution jusqu'à i contient donc la "
+  "meilleure solution jusqu'à j : c'est la sous-structure optimale.")
 
 h("3. Prim contre Kruskal, liste contre matrice")
 table([["Type", "V", "E", "Prim liste (ms)", "Prim matrice (ms)", "Kruskal (ms)",
@@ -78,30 +98,32 @@ table([["Type", "V", "E", "Prim liste (ms)", "Prim matrice (ms)", "Kruskal (ms)"
        for x in b["graphs"]])
 figure("graph_creux.png")
 figure("graph_dense.png")
-p("Sur graphes creux, la liste d'adjacence est préférable en temps et en mémoire. Sur graphes "
-  "denses (E = V^2/4), Prim sur matrice, en O(V^2), dépasse la version avec tas. Kruskal reste "
-  "competitif car le tri de Python est exécuté en C : les constantes comptent autant que "
-  "l'ordre de grandeur. Les temps de Prim et Kruskal incluent la construction de leurs "
-  "structures.")
+p("En théorie, la liste d'adjacence convient aux graphes creux (peu d'arêtes), car elle ne "
+  "stocke que les arêtes existantes. Pour les graphes denses (E = V^2/4), la matrice devient "
+  "intéressante : Prim y coûte O(V^2). Kruskal reste rapide en pratique, car le tri de Python "
+  "est écrit en C. Les temps incluent la construction des structures.")
 
 h("4. Merge Sort contre Quickselect (top-50)")
 table([["M", "Merge Sort (s)", "Quickselect (s)"]] +
       [[x["M"], f"{x['merge_sort']:.4f}", f"{x['quickselect']:.4f}"] for x in b["traffic"]])
 figure("traffic.png")
-p("Quickselect croît de façon quasi linéaire et évite de trier tout le jeu de données. Le top-k "
-  "est ensuite ordonné en O(k log k).")
+p("Merge Sort trie toutes les données, en O(M log M). Quickselect ne cherche que la frontière "
+  "des 50 plus grandes valeurs, en O(M) en moyenne. Les 50 valeurs sont ensuite triées, en "
+  "O(k log k).")
 
 h("5. Programmation dynamique")
 table([["n", "R = 10 (s)", "R = 40 (s)"]] +
       [[x["n"], f"{x['R10']:.4f}", f"{x['R40']:.4f}"] for x in b["dp"]])
 figure("dp.png")
-p("Le temps croît linéairement avec n, et augmente avec R, conformément a O(nR).")
+p("Le temps augmente à peu près proportionnellement au nombre de sites n. Il augmente aussi "
+  "quand R est plus grand, car chaque site compare plus de prédécesseurs. Cela correspond à O(nR).")
 
 h("6. Validation et limites")
-p("Tests aléatoires : Prim, Kruskal et Tarjan comparés a la force brute ; DP comparée a "
-  "l'enumeration des sous-ensembles ; tri et sélection comparés a la référence Python. "
-  "La sélection gloutonne des quartiers (ratio abonnés/coût) est une heuristique, pas "
-  "forcement optimale. Les mesures dépendent de la machine utilisée.")
+p("Sur des exemples aléatoires, Prim, Kruskal et Tarjan sont comparés à la force brute. La DP "
+  "est comparée à tous les choix possibles, et le tri et la sélection à ceux de Python.")
+p("Limites : le choix des quartiers (ratio abonnés/coût) est une heuristique gloutonne, qui "
+  "n'est pas toujours optimale. Les données sont synthétiques et les temps mesurés dépendent "
+  "de la machine.")
 
 SimpleDocTemplate("results/rapport.pdf").build(story)
 print("results/rapport.pdf cree")
